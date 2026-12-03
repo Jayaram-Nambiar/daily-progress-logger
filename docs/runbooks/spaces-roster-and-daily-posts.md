@@ -871,6 +871,8 @@ Keep a member row only when:
 2. Summary is non-empty
 3. Space equals that Chat Spaces name. The match is case-sensitive. Use the dropdown.
 
+Summary is one task. The sheet rejects a Summary over 400 characters, and Blockers or Tomorrow Plan over 160. A longer Summary stays in the cell until someone shortens it, and the Chat line uses the first 400 characters. The post keeps every member who logged and stays within 3500 characters.
+
 GitHub issues are optional. They do not decide whether the row posts.
 When the cell has recognized issues, the summary line gains ` • Issues: ` and the canonical `https://github.com/<owner>/<repo>/issues/<number>` URLs after blockers.
 A blank issue cell leaves that line unchanged.

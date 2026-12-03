@@ -355,6 +355,9 @@ var Logic = {
   },
 
   CHAT_MESSAGE_CHARS: 3500,
+  // One task. Vidit's 2026-12-02 cell was 965 characters across four tasks; the longest task was 321.
+  DAILY_SUMMARY_CHARS: 400,
+  DAILY_NOTE_CHARS: 160,
 
   chatMemberBlocks_: function (text) {
     var header = [];
@@ -1005,12 +1008,14 @@ var Logic = {
     return spans;
   },
 
-  formatDailyUpdateLine: function (summary, hoursText, blockers, issueUrls) {
+  formatDailyUpdateLine: function (summary, hoursText, blockers, issueUrls, plan) {
     var line = '– ' + String(summary || '');
     var hours = String(hoursText || '').trim();
     if (hours) line += ' (' + hours + 'h)';
     var blocks = String(blockers || '').trim();
     if (blocks) line += ' • Blockers: ' + blocks;
+    var tomorrow = String(plan || '').trim();
+    if (tomorrow) line += ' • Tomorrow: ' + tomorrow;
     var urls = [];
     (issueUrls || []).forEach(function (url) {
       var cleaned = String(url || '').trim();
@@ -1018,6 +1023,116 @@ var Logic = {
     });
     if (urls.length) line += ' • Issues: ' + urls.join(', ');
     return line;
+  },
+
+  /**
+   * One spreadsheet cell becomes one Chat line, clipped to maxChars.
+   * Newlines are spaces, so a bullet that starts with "• " cannot split the member packer.
+   */
+  dailyColumnLimitFormula: function (column, maxChars) {
+    return '=LEN(' + String(column) + '2)<=' + Math.floor(Number(maxChars));
+  },
+
+  dailyCellText: function (text, maxChars) {
+    var flat = String(text || '').replace(/\s+/g, ' ').trim();
+    var limit = Number(maxChars);
+    if (!limit || flat.length <= limit) return flat;
+    return Logic.clipDailyLine_(flat, limit);
+  },
+
+  clipDailyLine_: function (text, maxChars) {
+    var raw = String(text || '').replace(/\s+/g, ' ').trim();
+    var limit = Math.floor(Number(maxChars));
+    if (!raw || !limit || limit < 1) return '';
+    if (raw.length <= limit) return raw;
+    if (limit === 1) return '…';
+    var room = limit - 1;
+    var slice = raw.slice(0, room);
+    var space = slice.lastIndexOf(' ');
+    if (space >= 8) slice = slice.slice(0, space);
+    var clipped = slice.replace(/[\s.,;:–-]+$/, '').trim();
+    return (clipped || slice.trim()) + '…';
+  },
+
+  /**
+   * One Google Chat message for a space. Every member who logged stays in it.
+   * Extra rows of a long member are dropped before anyone's first row is shortened.
+   */
+  buildDailySpaceMessage: function (spaceName, ymd, members, maxLen) {
+    var limit = Number(maxLen) > 0 ? Number(maxLen) : Logic.CHAT_MESSAGE_CHARS;
+    var header = '*Daily Progress — ' + String(spaceName || '').trim() + ' — ' + String(ymd || '').trim() + '*';
+    var groups = [];
+    (members || []).forEach(function (member) {
+      var label = String((member && member.label) || '').trim();
+      var lines = [];
+      ((member && member.lines) || []).forEach(function (line) {
+        var text = String(line || '').replace(/\s+/g, ' ').trim();
+        if (text) lines.push(text);
+      });
+      if (!label || !lines.length) return;
+      groups.push({ label: label, lines: lines, omitted: 0 });
+    });
+
+    function render(showNotes) {
+      var body = [];
+      groups.forEach(function (member) {
+        body.push('• ' + member.label);
+        member.lines.forEach(function (line) {
+          body.push('   ' + line);
+        });
+        if (showNotes && member.omitted) {
+          body.push('   – (+' + member.omitted + ' more rows on the sheet)');
+        }
+        body.push('');
+      });
+      return [header, ''].concat(body).join('\n').replace(/\n+$/, '');
+    }
+
+    var text = render(true);
+    var guard = 0;
+    while (text.length > limit && guard < 400 && groups.length) {
+      guard++;
+      var extra = -1;
+      var extraCount = 1;
+      groups.forEach(function (member, index) {
+        if (member.lines.length > extraCount) {
+          extraCount = member.lines.length;
+          extra = index;
+        }
+      });
+      if (extra >= 0) {
+        groups[extra].lines.pop();
+        groups[extra].omitted++;
+        var withNote = render(true);
+        var withoutNote = render(false);
+        if (withNote.length <= limit) {
+          text = withNote;
+          break;
+        }
+        if (withoutNote.length <= limit) {
+          text = withoutNote;
+          break;
+        }
+        text = withNote;
+        continue;
+      }
+      var longest = 0;
+      groups.forEach(function (member, index) {
+        var len = member.lines.length ? member.lines[0].length : 0;
+        var best = groups[longest].lines.length ? groups[longest].lines[0].length : 0;
+        if (len > best) longest = index;
+      });
+      var line = groups[longest].lines[0] || '';
+      if (line.length <= 24) break;
+      var overflow = text.length - limit;
+      var nextLen = Math.max(24, line.length - Math.max(overflow, 16));
+      var clipped = Logic.clipDailyLine_(line, nextLen);
+      if (!clipped || clipped.length >= line.length) break;
+      groups[longest].lines[0] = clipped;
+      text = render(true);
+    }
+    if (text.length > limit) text = render(false);
+    return text;
   },
 
   formatWeeklyEntryLine: function (prettyDate, summary, hoursText, blockers) {

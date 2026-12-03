@@ -75,7 +75,8 @@ const HEADER_NOTES = {
     'Ideal: yyyy-mm-dd (IST). Double-click to open date picker.\n' +
     'Common formats are also parsed.',
   'Summary':
-    'Crisp bullets or short lines. Links/PRs ok.',
+    'One task per row. 400 characters maximum. Put each extra task on its own row.\n' +
+    'Links and PR numbers are fine.',
   'Hours':
     'Accepted formats (case-insensitive):\n' +
     '• Decimal: 2, 1.5\n' +
@@ -85,9 +86,9 @@ const HEADER_NOTES = {
     '• Mixed: 1h 30m, 1 hr 30 mins, 1HR 30MIN, 1h30, 30min 1hr, 1 hr, 05\n' +
     'Tip: Spaces and commas are fine (e.g., "1 hr, 30 mins").',
   'Blockers':
-    'Short phrases; @mention people or add links if needed.',
+    'Short phrases. 160 characters maximum. @mention people or add links if needed.',
   'Tomorrow Plan':
-    'Planned focus next day. Keep concise.',
+    'Planned focus next day. 160 characters maximum.',
   'Space':
     'Project space that should receive this row. Pick from the list. ' +
     'A blank Space is not posted to any Google Chat space.',
@@ -232,6 +233,7 @@ function syncOneMember_(name) {
   issueBody.setWrap(true);
   setPlainText_(issueBody);
   MEMBER_HEADERS.forEach((h, i) => sh.getRange(1, i + 1).setNote(HEADER_NOTES[h] || ''));
+  applyDailyTextLimits_(sh);
   applySpaceDropdown_(sh);
   autoResize_(sh);
 }
@@ -903,7 +905,7 @@ function postDailyUpdatesToChat_(opts) {
     if (!silent) SpreadsheetApp.getUi().alert('No Chat space has both Configured checked and a webhook property set.');
     return;
   }
-  const blocksBySpace = {};
+  const groupsBySpace = {};
   // One read per member. Reading the sheet again for every space makes
   // SpreadsheetApp fail with "a server error occurred" and posts nothing.
   members.forEach(m => {
@@ -912,7 +914,7 @@ function postDailyUpdatesToChat_(opts) {
       const rows = readMemberBody_(sh);
       const issuePlans = readMemberIssuePlans_(sh);
       if (!rows.length) return;
-      const linesBySpace = {};
+      const label = chatLabel_(m);
       const parsed = Logic.collectSafe(rows, (row, index) => {
         const item = parsedMemberRow_(row);
         if (!item) return null;
@@ -923,20 +925,18 @@ function postDailyUpdatesToChat_(opts) {
       if (parsed.skipped) console.error('Daily post skipped ' + parsed.skipped + ' row(s) for ' + m.name);
       parsed.values.forEach(item => {
         if (item.date !== today || !item.summary || !item.space) return;
-        const summary = Logic.truncateText(item.summary, 800);
-        const blockers = Logic.truncateText(item.blockers, 400);
-        const plan = Logic.truncateText(item.plan, 400);
-        if (!linesBySpace[item.space]) linesBySpace[item.space] = [];
+        const summary = Logic.dailyCellText(item.summary, Logic.DAILY_SUMMARY_CHARS);
+        const blockers = Logic.dailyCellText(item.blockers, Logic.DAILY_NOTE_CHARS);
+        const plan = Logic.dailyCellText(item.plan, Logic.DAILY_NOTE_CHARS);
+        if (!groupsBySpace[item.space]) groupsBySpace[item.space] = [];
+        const list = groupsBySpace[item.space];
+        let group = list.find(entry => entry.label === label);
+        if (!group) {
+          group = { label: label, lines: [] };
+          list.push(group);
+        }
         const hoursText = item.hours ? String(round1_(item.hours)) : '';
-        const line = Logic.formatDailyUpdateLine(summary, hoursText, blockers, item.issueUrls);
-        linesBySpace[item.space].push(line);
-        if (plan) linesBySpace[item.space].push('   → Tomorrow: ' + plan);
-      });
-      Object.keys(linesBySpace).forEach(spaceName => {
-        if (!blocksBySpace[spaceName]) blocksBySpace[spaceName] = [];
-        blocksBySpace[spaceName].push('• ' + chatLabel_(m));
-        linesBySpace[spaceName].forEach(line => blocksBySpace[spaceName].push('   ' + line));
-        blocksBySpace[spaceName].push('');
+        group.lines.push(Logic.formatDailyUpdateLine(summary, hoursText, blockers, item.issueUrls, plan));
       });
     } catch (e) {
       console.error('Daily post skipped ' + m.name + ': ' + errorMessage_(e));
@@ -946,9 +946,9 @@ function postDailyUpdatesToChat_(opts) {
   let posted = 0;
   const failures = [];
   configured.forEach(space => {
-    const blocks = blocksBySpace[space.name];
-    if (!blocks || !blocks.length) return;
-    const text = [`*Daily Progress — ${space.name} — ${today}*`, ''].concat(blocks).join('\n');
+    const groups = groupsBySpace[space.name];
+    if (!groups || !groups.length) return;
+    const text = Logic.buildDailySpaceMessage(space.name, today, groups, Logic.CHAT_MESSAGE_CHARS);
     try {
       sendToChat_(space.webhook, text);
       posted++;
@@ -2024,6 +2024,28 @@ function safeSetNumberFormat_(sheet, a1, pattern) {
 }
 
 // Date validation → native date picker; table look (banding + filter)
+function applyDailyTextLimits_(sheet) {
+  const summaryMax = Logic.DAILY_SUMMARY_CHARS;
+  const noteMax = Logic.DAILY_NOTE_CHARS;
+  const summaryHelp = 'One task per row. ' + summaryMax + ' characters maximum. Put each extra task on its own row.';
+  const blockerHelp = 'Short phrases. ' + noteMax + ' characters maximum.';
+  const planHelp = 'Planned focus next day. ' + noteMax + ' characters maximum.';
+  const rows = Math.max(sheet.getMaxRows() - 1, 1);
+  function limitRule(formula, help) {
+    return SpreadsheetApp.newDataValidation()
+      .requireFormulaSatisfied(formula)
+      .setAllowInvalid(false)
+      .setHelpText(help)
+      .build();
+  }
+  sheet.getRange(2, 2, rows, 1).setDataValidation(limitRule(Logic.dailyColumnLimitFormula('B', summaryMax), summaryHelp));
+  sheet.getRange(2, 4, rows, 1).setDataValidation(limitRule(Logic.dailyColumnLimitFormula('D', noteMax), blockerHelp));
+  sheet.getRange(2, 5, rows, 1).setDataValidation(limitRule(Logic.dailyColumnLimitFormula('E', noteMax), planHelp));
+  sheet.getRange(1, 2).setNote(summaryHelp + '\nLinks and PR numbers are fine.');
+  sheet.getRange(1, 4).setNote(blockerHelp + ' @mention people or add links if needed.');
+  sheet.getRange(1, 5).setNote(planHelp);
+}
+
 function setDatePickerValidation_(sheet, a1Range) {
   const dv = SpreadsheetApp.newDataValidation()
     .requireDate()

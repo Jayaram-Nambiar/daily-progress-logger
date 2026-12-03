@@ -897,4 +897,190 @@ const exhaustedChain = Logic.selectWeeklyFallbackReply([
 ], diaryBlocks);
 assert.strictEqual(exhaustedChain.status, 'exhausted');
 
+assert.strictEqual(Logic.DAILY_SUMMARY_CHARS, 400);
+assert.strictEqual(Logic.DAILY_NOTE_CHARS, 160);
+const fourTasks = [
+  'Reviewed the generate endpoint and wrote down the nine pipeline stages, the shutdown path, and the agent slug binding.',
+  'Investigated two GitHub issues and finished the root cause analysis for same-day revisits, including the missing cache check and the unpinned sampling temperature.',
+  'Created the root cause report, the issues and solutions note with code snippets, and a handoff summary for the team.',
+  'Debugged the admin console model registration failure, found the schema mismatch on the provider panel, and drafted the bug report.'
+].join('\n• ');
+assert.ok(fourTasks.length > Logic.DAILY_SUMMARY_CHARS);
+const oneTask = Logic.dailyCellText(fourTasks, Logic.DAILY_SUMMARY_CHARS);
+assert.ok(oneTask.length <= Logic.DAILY_SUMMARY_CHARS);
+assert.ok(oneTask.endsWith('…'));
+assert.strictEqual(oneTask.indexOf('\n'), -1);
+assert.strictEqual(Logic.dailyCellText('Shipped the parser.', Logic.DAILY_SUMMARY_CHARS), 'Shipped the parser.');
+assert.strictEqual(
+  Logic.formatDailyUpdateLine('Shipped the parser.', '2', 'staging', [], 'Add the export test.'),
+  '– Shipped the parser. (2h) • Blockers: staging • Tomorrow: Add the export test.'
+);
+
+const dailyMessage = Logic.buildDailySpaceMessage('PRJ_VOX', '2026-12-02', [
+  { label: 'Vidit', lines: [Logic.formatDailyUpdateLine(oneTask, '4', '', [])] },
+  { label: 'Ada', lines: [Logic.formatDailyUpdateLine('Reviewed the prompt template.', '1', '', [])] },
+  { label: 'Bea', lines: [Logic.formatDailyUpdateLine('Fixed the export.', '2', '', [])] }
+], Logic.CHAT_MESSAGE_CHARS);
+assert.ok(dailyMessage.length <= Logic.CHAT_MESSAGE_CHARS);
+assert.strictEqual((dailyMessage.match(/^• /gm) || []).length, 3);
+assert.ok(dailyMessage.indexOf('• Ada') >= 0);
+assert.ok(dailyMessage.indexOf('Reviewed the prompt template.') >= 0);
+assert.ok(dailyMessage.indexOf('• Bea') >= 0);
+assert.ok(dailyMessage.indexOf('Fixed the export.') >= 0);
+assert.strictEqual(dailyMessage.indexOf('…[truncated]'), -1);
+assert.strictEqual(dailyMessage.indexOf('more rows on the sheet'), -1);
+
+const tight = Logic.buildDailySpaceMessage('PRJ_VOX', '2026-12-02', [
+  {
+    label: 'Vidit',
+    lines: ['– ' + 'A'.repeat(500), '– ' + 'B'.repeat(500), '– ' + 'C'.repeat(500)]
+  },
+  { label: 'Ada', lines: ['– Reviewed the prompt.'] },
+  { label: 'Bea', lines: ['– Fixed the export.'] }
+], 320);
+assert.ok(tight.length <= 320);
+assert.ok(tight.indexOf('• Vidit') >= 0);
+assert.ok(tight.indexOf('• Ada') >= 0);
+assert.ok(tight.indexOf('Reviewed the prompt.') >= 0);
+assert.ok(tight.indexOf('• Bea') >= 0);
+assert.ok(tight.indexOf('Fixed the export.') >= 0);
+assert.ok(tight.indexOf('(+2 more rows on the sheet)') >= 0);
+assert.strictEqual((tight.match(/^• /gm) || []).length, 3);
+
+const fullDaily = [
+  '*Daily Progress — PRJ_VOX — 2026-12-02*',
+  '',
+  '• Ada',
+  '   – Reviewed the prompt template in full.',
+  '   – Ok',
+  '',
+  '• Bea',
+  '   – Fixed the export path.'
+].join('\n');
+const dailyWithoutExtraRow = [
+  '*Daily Progress — PRJ_VOX — 2026-12-02*',
+  '',
+  '• Ada',
+  '   – Reviewed the prompt template in full.',
+  '',
+  '• Bea',
+  '   – Fixed the export path.'
+].join('\n');
+const barelyOver = Logic.buildDailySpaceMessage('PRJ_VOX', '2026-12-02', [
+  { label: 'Ada', lines: ['– Reviewed the prompt template in full.', '– Ok'] },
+  { label: 'Bea', lines: ['– Fixed the export path.'] }
+], fullDaily.length - 3);
+assert.ok(barelyOver.length <= fullDaily.length - 3);
+assert.strictEqual(barelyOver, dailyWithoutExtraRow);
+
+const notedDaily = [
+  '*Daily Progress — PRJ_VOX — 2026-12-02*',
+  '',
+  '• Ada',
+  '   – Reviewed the prompt template in full.',
+  '   – (+1 more rows on the sheet)',
+  '',
+  '• Bea',
+  '   – Fixed the export path.'
+].join('\n');
+assert.strictEqual(
+  Logic.buildDailySpaceMessage('PRJ_VOX', '2026-12-02', [
+    { label: 'Ada', lines: ['– Reviewed the prompt template in full.', '– ' + 'x'.repeat(500)] },
+    { label: 'Bea', lines: ['– Fixed the export path.'] }
+  ], notedDaily.length),
+  notedDaily
+);
+
+const twoRowNote = [
+  '*Daily Progress — PRJ_VOX — 2026-12-02*',
+  '',
+  '• Vidit',
+  '   – First task stays.',
+  '   – (+2 more rows on the sheet)'
+].join('\n');
+assert.strictEqual(
+  Logic.buildDailySpaceMessage('PRJ_VOX', '2026-12-02', [
+    { label: 'Vidit', lines: ['– First task stays.', '– ' + 'B'.repeat(400), '– ' + 'C'.repeat(400)] }
+  ], twoRowNote.length),
+  twoRowNote
+);
+
+const crowded = [];
+for (let i = 0; i < 12; i++) {
+  crowded.push({
+    label: 'Member ' + i,
+    lines: [Logic.formatDailyUpdateLine('S'.repeat(400), '2', 'B'.repeat(160), [], 'T'.repeat(160))]
+  });
+}
+const crowdedText = Logic.buildDailySpaceMessage('PRJ_VOX', '2026-12-02', crowded, 3500);
+assert.ok(crowdedText.length <= 3500);
+assert.strictEqual(crowdedText.indexOf('…[truncated]'), -1);
+for (let i = 0; i < 12; i++) {
+  assert.strictEqual((crowdedText.match(new RegExp('^• Member ' + i + '$', 'm')) || []).length, 1);
+}
+Logic.chunkChatByMember(crowdedText, 3500).forEach(function (part) {
+  assert.ok(part.length <= 3500);
+});
+
+const longAndShort = Logic.buildDailySpaceMessage('PRJ_VOX', '2026-12-02', [
+  { label: 'Long', lines: ['– ' + 'alpha '.repeat(200)] },
+  { label: 'Ada', lines: ['– Reviewed the prompt.'] },
+  { label: 'Bea', lines: ['– Fixed the export.'] }
+], 500);
+assert.ok(longAndShort.length <= 500);
+assert.ok(longAndShort.indexOf('   – Reviewed the prompt.') >= 0);
+assert.ok(longAndShort.indexOf('   – Fixed the export.') >= 0);
+assert.ok(longAndShort.indexOf('…') >= 0);
+assert.strictEqual(longAndShort.indexOf('…[truncated]'), -1);
+
+assert.strictEqual(Logic.dailyCellText('a'.repeat(400), 400), 'a'.repeat(400));
+assert.strictEqual(Logic.dailyCellText('a'.repeat(401), 400), 'a'.repeat(399) + '…');
+assert.strictEqual(Logic.dailyCellText('b'.repeat(160), 160), 'b'.repeat(160));
+assert.strictEqual(Logic.dailyCellText('b'.repeat(161), 160), 'b'.repeat(159) + '…');
+assert.strictEqual(Logic.dailyCellText('A'.repeat(30), 10), 'A'.repeat(9) + '…');
+assert.strictEqual(
+  Logic.dailyCellText('Please ship the parser today and notify the team immediately.', 24),
+  'Please ship the parser…'
+);
+assert.strictEqual(Logic.dailyCellText(null, 400), '');
+assert.strictEqual(Logic.dailyCellText('  \n\t  ', 400), '');
+assert.strictEqual(Logic.dailyCellText('one\r\n\r\n• two', 400), 'one • two');
+
+const bulletRow = Logic.dailyCellText('• Reviewed endpoint.\n• Investigated issues.', 400);
+const bulletPost = Logic.buildDailySpaceMessage('PRJ_VOX', '2026-12-02', [
+  { label: 'Vidit', lines: [Logic.formatDailyUpdateLine(bulletRow, '4', '', [])] },
+  { label: 'Neena', lines: [Logic.formatDailyUpdateLine('Checked the mic.', '1', '', [])] }
+], 3500);
+assert.strictEqual((bulletPost.match(/^• /gm) || []).length, 2);
+assert.strictEqual(Logic.chunkChatByMember(bulletPost, 3500).length, 1);
+assert.ok(bulletPost.indexOf('Checked the mic.') >= 0);
+assert.ok(bulletPost.indexOf('Investigated issues.') >= 0);
+
+assert.strictEqual(
+  Logic.buildDailySpaceMessage('PRJ_VOX', '2026-12-02', [
+    { label: 'Ada', lines: ['  ', ''] },
+    { label: '', lines: ['– x'] },
+    null
+  ], 3500),
+  '*Daily Progress — PRJ_VOX — 2026-12-02*'
+);
+
+const ordered = Logic.buildDailySpaceMessage('PRJ_VOX', '2026-12-02', [
+  { label: 'Cara', lines: ['– c'] },
+  { label: 'Ada', lines: ['– a'] },
+  { label: 'Bea', lines: ['– b'] }
+], 0);
+assert.ok(ordered.indexOf('• Cara') < ordered.indexOf('• Ada'));
+assert.ok(ordered.indexOf('• Ada') < ordered.indexOf('• Bea'));
+assert.ok(ordered.indexOf('– c') >= 0);
+assert.ok(ordered.length <= 3500);
+
+assert.strictEqual(
+  Logic.formatDailyUpdateLine('Shipped the parser.', '2', 'staging', ['https://github.com/ArcaAI/project-hope/issues/8'], 'Add the export test.'),
+  '– Shipped the parser. (2h) • Blockers: staging • Tomorrow: Add the export test. • Issues: https://github.com/ArcaAI/project-hope/issues/8'
+);
+assert.strictEqual(Logic.dailyColumnLimitFormula('B', 400), '=LEN(B2)<=400');
+assert.strictEqual(Logic.dailyColumnLimitFormula('D', 160), '=LEN(D2)<=160');
+assert.strictEqual(Logic.dailyColumnLimitFormula('E', 160), '=LEN(E2)<=160');
+
 console.log('logic.test.js passed');
