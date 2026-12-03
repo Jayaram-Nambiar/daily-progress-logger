@@ -75,7 +75,8 @@ const HEADER_NOTES = {
     'Ideal: yyyy-mm-dd (IST). Double-click to open date picker.\n' +
     'Common formats are also parsed.',
   'Summary':
-    'One task per row. 400 characters maximum. Put each extra task on its own row.\n' +
+    'One task per row. 400 characters maximum, including line breaks.\n' +
+    'Sub-points are allowed. Put a separate task on its own row.\n' +
     'Links and PR numbers are fine.',
   'Hours':
     'Accepted formats (case-insensitive):\n' +
@@ -2027,7 +2028,7 @@ function safeSetNumberFormat_(sheet, a1, pattern) {
 function applyDailyTextLimits_(sheet) {
   const summaryMax = Logic.DAILY_SUMMARY_CHARS;
   const noteMax = Logic.DAILY_NOTE_CHARS;
-  const summaryHelp = 'One task per row. ' + summaryMax + ' characters maximum. Put each extra task on its own row.';
+  const summaryHelp = 'One task per row. ' + summaryMax + ' characters maximum, including line breaks. Sub-points are allowed. Put a separate task on its own row.';
   const blockerHelp = 'Short phrases. ' + noteMax + ' characters maximum.';
   const planHelp = 'Planned focus next day. ' + noteMax + ' characters maximum.';
   const rows = Math.max(sheet.getMaxRows() - 1, 1);

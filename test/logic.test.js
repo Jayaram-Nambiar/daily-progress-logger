@@ -909,7 +909,8 @@ assert.ok(fourTasks.length > Logic.DAILY_SUMMARY_CHARS);
 const oneTask = Logic.dailyCellText(fourTasks, Logic.DAILY_SUMMARY_CHARS);
 assert.ok(oneTask.length <= Logic.DAILY_SUMMARY_CHARS);
 assert.ok(oneTask.endsWith('…'));
-assert.strictEqual(oneTask.indexOf('\n'), -1);
+const subPoints = 'Reviewed the endpoint.\n• Checked the logs.\n• Wrote the note.';
+assert.strictEqual(Logic.dailyCellText(subPoints, 400), subPoints);
 assert.strictEqual(Logic.dailyCellText('Shipped the parser.', Logic.DAILY_SUMMARY_CHARS), 'Shipped the parser.');
 assert.strictEqual(
   Logic.formatDailyUpdateLine('Shipped the parser.', '2', 'staging', [], 'Add the export test.'),
@@ -1044,17 +1045,18 @@ assert.strictEqual(
 );
 assert.strictEqual(Logic.dailyCellText(null, 400), '');
 assert.strictEqual(Logic.dailyCellText('  \n\t  ', 400), '');
-assert.strictEqual(Logic.dailyCellText('one\r\n\r\n• two', 400), 'one • two');
+assert.strictEqual(Logic.dailyCellText('one\r\n\r\n• two', 400), 'one\n\n• two');
 
 const bulletRow = Logic.dailyCellText('• Reviewed endpoint.\n• Investigated issues.', 400);
 const bulletPost = Logic.buildDailySpaceMessage('PRJ_VOX', '2026-12-02', [
   { label: 'Vidit', lines: [Logic.formatDailyUpdateLine(bulletRow, '4', '', [])] },
   { label: 'Neena', lines: [Logic.formatDailyUpdateLine('Checked the mic.', '1', '', [])] }
 ], 3500);
+assert.ok(bulletPost.indexOf('\n     • Investigated issues.') >= 0);
 assert.strictEqual((bulletPost.match(/^• /gm) || []).length, 2);
-assert.strictEqual(Logic.chunkChatByMember(bulletPost, 3500).length, 1);
+const bulletChunks = Logic.chunkChatByMember(bulletPost, 90);
+assert.strictEqual((bulletChunks.join('\n').match(/^• .*/gm) || []).join('|'), '• Vidit|• Neena');
 assert.ok(bulletPost.indexOf('Checked the mic.') >= 0);
-assert.ok(bulletPost.indexOf('Investigated issues.') >= 0);
 
 assert.strictEqual(
   Logic.buildDailySpaceMessage('PRJ_VOX', '2026-12-02', [

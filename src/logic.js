@@ -1026,31 +1026,41 @@ var Logic = {
   },
 
   /**
-   * One spreadsheet cell becomes one Chat line, clipped to maxChars.
-   * Newlines are spaces, so a bullet that starts with "• " cannot split the member packer.
+   * Sheet rule for one column. Line breaks count toward the length.
    */
   dailyColumnLimitFormula: function (column, maxChars) {
     return '=LEN(' + String(column) + '2)<=' + Math.floor(Number(maxChars));
   },
 
+  /**
+   * Trim each line and clip to maxChars. Line breaks and sub-point bullets stay.
+   */
   dailyCellText: function (text, maxChars) {
-    var flat = String(text || '').replace(/\s+/g, ' ').trim();
+    var raw = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    var lines = raw.split('\n').map(function (line) {
+      return line.replace(/[ \t]+/g, ' ').replace(/^[ ]+|[ ]+$/g, '');
+    });
+    while (lines.length && !lines[0]) lines.shift();
+    while (lines.length && !lines[lines.length - 1]) lines.pop();
+    var kept = lines.join('\n');
     var limit = Number(maxChars);
-    if (!limit || flat.length <= limit) return flat;
-    return Logic.clipDailyLine_(flat, limit);
+    if (!limit || kept.length <= limit) return kept;
+    return Logic.clipDailyLine_(kept, limit);
   },
 
   clipDailyLine_: function (text, maxChars) {
-    var raw = String(text || '').replace(/\s+/g, ' ').trim();
+    var raw = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
     var limit = Math.floor(Number(maxChars));
-    if (!raw || !limit || limit < 1) return '';
+    if (!raw.trim() || !limit || limit < 1) return '';
     if (raw.length <= limit) return raw;
     if (limit === 1) return '…';
     var room = limit - 1;
     var slice = raw.slice(0, room);
+    var newline = slice.lastIndexOf('\n');
     var space = slice.lastIndexOf(' ');
-    if (space >= 8) slice = slice.slice(0, space);
-    var clipped = slice.replace(/[\s.,;:–-]+$/, '').trim();
+    var cut = newline > space ? newline : space;
+    if (cut >= 8) slice = slice.slice(0, cut);
+    var clipped = slice.replace(/[ \t.,;:–-]+$/g, '').replace(/\n+$/, '');
     return (clipped || slice.trim()) + '…';
   },
 
@@ -1066,7 +1076,7 @@ var Logic = {
       var label = String((member && member.label) || '').trim();
       var lines = [];
       ((member && member.lines) || []).forEach(function (line) {
-        var text = String(line || '').replace(/\s+/g, ' ').trim();
+        var text = String(line || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
         if (text) lines.push(text);
       });
       if (!label || !lines.length) return;
@@ -1078,7 +1088,9 @@ var Logic = {
       groups.forEach(function (member) {
         body.push('• ' + member.label);
         member.lines.forEach(function (line) {
-          body.push('   ' + line);
+          String(line).split('\n').forEach(function (part, index) {
+            body.push((index === 0 ? '   ' : '     ') + part);
+          });
         });
         if (showNotes && member.omitted) {
           body.push('   – (+' + member.omitted + ' more rows on the sheet)');
